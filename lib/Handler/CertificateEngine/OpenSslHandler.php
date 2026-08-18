@@ -139,6 +139,54 @@ class OpenSslHandler extends AEngineHandler implements IEngineHandler {
 		];
 	}
 
+	/**
+	 * Options for the leaf CSR.
+	 *
+	 * Passing a config is not optional. openssl_csr_new() copies every
+	 * *_default entry of the [req_distinguished_name] section of whichever
+	 * config it ends up using into the subject, for each field the caller did
+	 * not supply. Without an explicit 'config' the default config applies
+	 * (OPENSSL_CONF, else <openssl dir>/openssl.cnf), and distributions ship
+	 * demo values there: Debian/Ubuntu carry countryName_default = AU,
+	 * stateOrProvinceName_default = Some-State and
+	 * 0.organizationName_default = "Internet Widgits Pty Ltd".
+	 *
+	 * The effect is that signer certificates issued on such a host claim an
+	 * organization, state and country nobody configured, and those appear in the
+	 * signature DN of every signed document. Note 'prompt' does not prevent it:
+	 * the defaults are applied whether or not the request is interactive.
+	 *
+	 * generateRootCert() is unaffected because it already passes a config, which
+	 * is why the CA subject looks correct while the leaves do not.
+	 */
+	private function getLeafCsrOptions(): array {
+		return [
+			'digest_alg' => 'sha256',
+			'config' => $this->generateLeafCsrConfig(),
+		];
+	}
+
+	/**
+	 * A config used ONLY to create the leaf CSR: an empty
+	 * [req_distinguished_name] so no defaults exist to be copied in.
+	 *
+	 * Deliberately not generateLeafConfig(): that one declares
+	 * req_extensions = v3_req, and v3_req carries
+	 * authorityKeyIdentifier = keyid:always,issuer:always, which cannot be
+	 * resolved while building a CSR — openssl_csr_new() then fails with
+	 * "Error loading extension section v3_req". The extensions belong to the
+	 * signing step, which keeps using generateLeafConfig().
+	 */
+	private function generateLeafCsrConfig(): string {
+		return $this->saveLeafConfigFile([
+			'req' => [
+				'distinguished_name' => 'req_distinguished_name',
+				'prompt' => 'no',
+			],
+			'req_distinguished_name' => [],
+		]);
+	}
+
 	private function getRootCertOptions(string $configFile): array {
 
 		return [
@@ -179,7 +227,7 @@ class OpenSslHandler extends AEngineHandler implements IEngineHandler {
 			throw $this->buildOpenSslException('Failed to generate OpenSSL private key');
 		}
 
-		$csr = $this->createCsr($this->getCsrNames(), $privateKey, ['digest_alg' => 'sha256']);
+		$csr = $this->createCsr($this->getCsrNames(), $privateKey, $this->getLeafCsrOptions());
 		if ($csr === false) {
 			throw $this->buildOpenSslException('Failed to generate OpenSSL CSR');
 		}
